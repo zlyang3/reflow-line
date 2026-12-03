@@ -1,0 +1,196 @@
+import bpy, os, sys, traceback
+from pathlib import Path
+from mathutils import Vector as V
+from bpy_extras.view3d_utils import location_3d_to_region_2d as screen
+
+root = Path(__file__).resolve().parents[1]
+
+
+def run():
+    c = bpy.context
+    w = c.window
+    a = next(a for a in c.screen.areas if a.type == "VIEW_3D")
+    sp = a.spaces.active
+    r = next(r for r in a.regions if r.type == "WINDOW")
+    rv = sp.region_3d
+    for path, module in [
+        (os.environ.get("FULL_ZIP"), "reflow"),
+        (root / "dist/Reflow-Line-1.0.0.zip", "reflow_line"),
+    ]:
+        if path:
+            assert bpy.ops.preferences.addon_install(
+                filepath=str(path), overwrite=True
+            ) == {"FINISHED"}
+            assert bpy.ops.preferences.addon_enable(module=module) == {"FINISHED"}
+    mod = sys.modules["reflow_line"]
+    cls = mod.REFLOWLINE_OT_draw
+    active = []
+    old = cls.modal
+
+    def track(self, c, e):
+        active[:] = [self]
+        return old(self, c, e)
+
+    cls.modal = track
+    sp.show_gizmo = False
+    sp.overlay.show_cursor = False
+    sp.overlay.show_text = False
+    sp.overlay.show_outline_selected = False
+    rv.view_distance = 8.8
+    rv.update()
+    original = {o: o.location.copy() for o in c.selected_objects}
+    saved = {o.name: v for o, v in original.items()}
+    assert len(original) == 8
+    with c.temp_override(area=a, region=r):
+        bpy.ops.ed.undo_push(message="Shelf")
+        assert bpy.ops.object.reflow_line("INVOKE_DEFAULT") == {"RUNNING_MODAL"}
+
+    def send(k, p=None, val="PRESS", **kw):
+        q = screen(r, rv, p) if p is not None else V((r.width / 2, r.height / 2))
+        w.event_simulate(
+            type=k,
+            value="NOTHING" if k == "MOUSEMOVE" else val,
+            x=r.x + round(q.x),
+            y=r.y + round(q.y),
+            **kw
+        )
+
+    def snap(i):
+        if os.environ.get("FRAMES"):
+            bpy.ops.screen.screenshot(
+                filepath=str(Path(os.environ["FRAMES"]) / ("%03d.png" % i))
+            )
+
+    A = V((-4, 0, 0))
+    B = V((4, 0, 0))
+    send("C", A)
+    yield
+    send("MOUSEMOVE", A)
+    yield
+    t = active[0]
+    assert t.cursor
+    snap(0)
+    send("LEFTMOUSE", A)
+    yield
+    send("MOUSEMOVE", V((1, 0, 0)))
+    yield
+    send("T")
+    yield
+    for i in range(1, 27):
+        send("MOUSEMOVE", V((1 + 3 * i / 26, 0, 0)))
+        yield
+        snap(i)
+    send("LEFTMOUSE", B)
+    yield
+    assert t.edit and abs(t.length - 8) < 0.03
+    snap(27)
+    send("ONE")
+    yield
+    assert t.pitch
+    send("ONE")
+    yield
+    send("N")
+    yield
+    send("TAB")
+    yield
+    for key, ch in [("THREE", "3"), ("ZERO", "0"), ("C", "c"), ("M", "m")]:
+        send(key, unicode=ch)
+        yield
+    snap(28)
+    send("RET")
+    yield
+    assert abs(t.value - 0.3) < 1e-5 and not t.pitch
+    snap(29)
+    books = sorted(original, key=lambda o: o.location.x)
+    spans = []
+    for o in books:
+        pts = [o.matrix_world @ v.co for v in o.data.vertices]
+        assert abs(min(p.z for p in pts)) < 0.001
+        spans.append((min(p.x for p in pts), max(p.x for p in pts)))
+
+    assert all(abs(b[0] - a[1] - 0.3) < 0.001 for a, b in zip(spans, spans[1:]))
+    print("BOTTOM AND 30 CM PASS", flush=True)
+    send("B")
+    yield
+    send("LEFTMOUSE", t.end)
+    yield
+    assert t.grip == "B"
+    send("MOUSEMOVE", A + V((2, 0, 0)))
+    yield
+    assert not t.tight and t.length > 4
+    send("ESC")
+    yield
+    assert not t.grip and abs(t.value - 0.3) < 1e-5
+    p = t.a.copy()
+    send("LEFTMOUSE", p)
+    yield
+    send("Z", p)
+    yield
+    send("MOUSEMOVE", p + V((0, 0, 1)))
+    yield
+    assert abs(t.a.z - p.z - 1) < 0.04
+    send("Z", t.a, "RELEASE")
+    yield
+    send("LEFTMOUSE", t.a, "RELEASE")
+    yield
+    send("Z", ctrl=True)
+    yield
+    assert (t.a - p).length < 0.001
+    send("R")
+    yield
+    assert books[0].location.x > books[-1].location.x
+    send("R")
+    yield
+    send("RET")
+    yield
+    bpy.ops.object.select_all(action="DESELECT")
+    a.tag_redraw()
+    yield
+    snap(30)
+    with c.temp_override(area=a, region=r):
+        assert bpy.ops.ed.undo() == {"FINISHED"}
+    yield
+    assert all(
+        (bpy.data.objects[n].location - v).length < 1e-5 for n, v in saved.items()
+    )
+    for n in saved:
+        bpy.data.objects[n].select_set(True)
+    c.view_layer.objects.active = bpy.data.objects[next(iter(saved))]
+    with c.temp_override(area=a, region=r):
+        assert bpy.ops.object.reflow_line("INVOKE_DEFAULT") == {"RUNNING_MODAL"}
+    send("C", A)
+    yield
+    send("LEFTMOUSE", A)
+    yield
+    send("MOUSEMOVE", B)
+    yield
+    assert any(
+        (bpy.data.objects[n].location - v).length > 0.1 for n, v in saved.items()
+    )
+    send("ESC")
+    yield
+    assert all(
+        (bpy.data.objects[n].location - v).length < 1e-5 for n, v in saved.items()
+    )
+    print("UNDO AND CANCEL PASS", flush=True)
+    if os.environ.get("FULL_ZIP"):
+        bpy.ops.preferences.addon_disable(module="reflow_line")
+        assert bpy.ops.object.reflow_draw.get_rna_type()
+    print("LINE PASS", bpy.app.version, flush=True)
+
+
+it = run()
+
+
+def tick():
+    try:
+        next(it)
+        return 0.13
+    except StopIteration:
+        pass
+    except Exception:
+        traceback.print_exc()
+    bpy.ops.wm.quit_blender()
+
+
+bpy.app.timers.register(tick, first_interval=1)
