@@ -15,7 +15,7 @@ def run():
     rv = sp.region_3d
     for path, module in [
         (os.environ.get("FULL_ZIP"), "reflow"),
-        (root / "dist/Reflow-Line-1.0.0.zip", "reflow_line"),
+        (root / "dist/Reflow-Line-1.0.1.zip", "reflow_line"),
     ]:
         if path:
             assert bpy.ops.preferences.addon_install(
@@ -101,6 +101,46 @@ def run():
     yield
     assert abs(t.value - 0.3) < 1e-5 and not t.pitch
     snap(29)
+    send("D")
+    yield
+    assert t.keep_depth and all(o.location.z == v.z for o, v in original.items())
+    send("H")
+    yield
+    snap(31)
+    send("H")
+    yield
+    send("Z", ctrl=True)
+    yield
+    assert not t.keep_depth and t.contact == 1
+    send("D")
+    yield
+    send("T")
+    yield
+    assert not t.keep_depth and t.contact == 1
+    # Test the two other normals and tilted rows against the original transforms.
+    prior = t.state()
+    for key, idx in [("X", 0), ("Y", 1), ("Z", 2)]:
+        t.normal = key
+        t.keep_depth = True
+        t.allow = True
+        t.a = V((2, 3, 4))
+        t.b = t.a + V((6, 8, 10))
+        t.refresh()
+        assert all(o.location[idx] == v[idx] for o, v in original.items())
+        expected = (V((6, 8, 10)).length_squared - (6, 8, 10)[idx] ** 2) ** 0.5
+        assert abs(t.length - expected) < 1e-5, (
+            key,
+            t.length,
+            expected,
+            t.a,
+            t.b,
+            t.row_vector(t.b - t.a),
+            t.normal,
+            t.keep_depth,
+        )
+    t.restore(prior)
+    c.view_layer.update()
+    print("KEEP XYZ, PROJECTED SPAN AND UNDO PASS", flush=True)
     books = sorted(original, key=lambda o: o.location.x)
     spans = []
     for o in books:

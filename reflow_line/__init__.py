@@ -2,7 +2,7 @@
 bl_info = {
     "name": "Reflow Line",
     "author": "Reflow",
-    "version": (1, 0, 0),
+    "version": (1, 0, 1),
     "blender": (3, 6, 0),
     "location": "Object > Reflow Line",
     "description": "Draw and edit one row of existing meshes",
@@ -87,6 +87,7 @@ class REFLOWLINE_OT_draw(bpy.types.Operator):
             self.free
         ) = self.pitch = self.reverse = self.cursor = self.help = False
         self.allow = self.guides = True
+        self.keep_depth = False
         self.contact = 0
         self.history = []
         self.msg = ""
@@ -141,6 +142,7 @@ class REFLOWLINE_OT_draw(bpy.types.Operator):
             self.pitch,
             self.reverse,
             self.allow,
+            self.keep_depth,
             self.contact,
             self.free,
             self.guides,
@@ -158,6 +160,7 @@ class REFLOWLINE_OT_draw(bpy.types.Operator):
             self.pitch,
             self.reverse,
             self.allow,
+            self.keep_depth,
             self.contact,
             self.free,
             self.guides,
@@ -172,12 +175,20 @@ class REFLOWLINE_OT_draw(bpy.types.Operator):
         for o, (loc, _, _) in self.items.items():
             o.location = loc
 
+    def planar(self, delta):
+        normal = AX[self.normal]
+        return delta - normal * delta.dot(normal)
+
+    def row_vector(self, delta):
+        return self.planar(delta) if self.keep_depth else delta
+
     def refresh(self):
         if self.b is None:
             self.end = None
             self.reset_objects()
             return
-        u = (self.b - self.a).normalized()
+        direction = self.row_vector(self.b - self.a)
+        u = direction.normalized()
         n = AX[self.normal]
         n = n - u * n.dot(u)
         if n.length < 1e-5:
@@ -204,11 +215,11 @@ class REFLOWLINE_OT_draw(bpy.types.Operator):
             offsets.append(
                 loc + self.a - u * ((lo + hi) / 2) - side * mid.dot(side) - n * depth
             )
-        raw = (self.b - self.a).length
+        raw = direction.length
         self.length = (
             raw if self.allow else max(raw, minimum_span(self.sizes, self.pitch))
         )
-        self.end = self.a + u * self.length
+        self.end = self.b + u * (self.length - raw)
         xs, self.tight = tracks(self.sizes, self.length, self.pitch)
         self.value = (
             xs[1] - xs[0]
@@ -216,7 +227,11 @@ class REFLOWLINE_OT_draw(bpy.types.Operator):
             else (self.length - sum(self.sizes)) / (len(xs) - 1)
         )
         for o, base, x in zip(order, offsets, xs):
-            o.location = base + u * x
+            target = base + u * x
+            if self.keep_depth:
+                index = "XYZ".index(self.normal)
+                target[index] = self.items[o][0][index]
+            o.location = target
 
     def moving(self):
         return self.a if self.grip == "A" or self.b is None else self.end
@@ -279,7 +294,7 @@ class REFLOWLINE_OT_draw(bpy.types.Operator):
         if self.grip == "A":
             self.b = self.b + (p - self.a)
             self.a = p
-        elif (p - self.a).length > 1e-6:
+        elif self.row_vector(p - self.a).length > 1e-6:
             self.b = p
         self.refresh()
 
@@ -315,7 +330,8 @@ class REFLOWLINE_OT_draw(bpy.types.Operator):
                 length = span(self.sizes, self.field, value)
                 if self.field != "Length":
                     self.pitch = self.field == "Pitch"
-                self.b = self.a + (self.b - self.a).normalized() * length
+                direction = self.row_vector(self.b - self.a)
+                self.b = self.b + direction.normalized() * (length - direction.length)
                 self.refresh()
             except ValueError as err:
                 self.msg = str(err)
@@ -392,6 +408,20 @@ class REFLOWLINE_OT_draw(bpy.types.Operator):
                 self.restore(self.saved)
             elif self.history:
                 self.restore(self.history.pop())
+            return run
+        if k == "D":
+            if (
+                not self.keep_depth
+                and self.b is not None
+                and self.planar(self.b - self.a).length < 1e-6
+            ):
+                self.msg = "Draw across the plane before keeping " + self.normal
+                return run
+            if not self.grip:
+                self.history.append(self.state())
+            self.keep_depth = not self.keep_depth
+            self.refresh()
+            self.rebase(q)
             return run
         if k in AX:
             if self.a is None:
@@ -479,7 +509,10 @@ class REFLOWLINE_OT_draw(bpy.types.Operator):
         if k == "R":
             self.reverse = not self.reverse
         if k == "T":
-            self.contact = (self.contact + 1) % 3
+            if self.keep_depth:
+                self.keep_depth = False
+            else:
+                self.contact = (self.contact + 1) % 3
         self.refresh()
         return run
 
@@ -547,7 +580,10 @@ class REFLOWLINE_OT_draw(bpy.types.Operator):
                 "REFLOW LINE     /     "
                 + stage
                 + "     /     "
-                + ("View" if self.free else self.normal + " plane normal")
+                + (
+                    ("View" if self.free else self.normal + " plane normal")
+                    + ("   /   Keep original " + self.normal if self.keep_depth else "")
+                )
                 + "     /     Guides "
                 + ("on" if self.guides else "off"),
                 MINT,
@@ -573,18 +609,26 @@ class REFLOWLINE_OT_draw(bpy.types.Operator):
                     d = AX[key] * self.rv.view_distance * 2
                     line(p - d, p + d, COL[key])
                 if self.end is not None:
-                    line(self.a, self.end, GOLD if self.tight else MINT)
+                    guide_end = self.a + self.row_vector(self.end - self.a)
+                    line(self.a, guide_end, GOLD if self.tight else MINT)
+                    if (guide_end - self.end).length > 1e-5:
+                        line(guide_end, self.end, COL[self.normal])
                     tag(
                         w / 2,
                         78 * scale,
                         f"{self.length:.3f} BU    /    "
                         + ("Pitch" if self.pitch else "Gap")
                         + f" {self.value:.3f}    /    "
-                        + ["Center", "Bottom", "Top"][self.contact]
+                        + (
+                            "Projected"
+                            if self.keep_depth
+                            else ["Center", "Bottom", "Top"][self.contact]
+                        )
                         + "    /    "
                         + (
                             "Expanded"
-                            if self.length > (self.b - self.a).length + 1e-6
+                            if self.length
+                            > self.row_vector(self.b - self.a).length + 1e-6
                             else "Overlap"
                             if self.tight
                             else "Overlap allowed"
@@ -601,7 +645,7 @@ class REFLOWLINE_OT_draw(bpy.types.Operator):
                 "Click  Place A     XYZ  Plane     C  Cursor / return"
                 if self.a is None
                 else (
-                    "Drag  A / B     Enter  Apply"
+                    "Drag endpoints     Enter  Apply"
                     if self.edit
                     else "Click  Edit endpoints     Enter  Apply"
                 )
@@ -609,22 +653,89 @@ class REFLOWLINE_OT_draw(bpy.types.Operator):
             )
             tag(w / 2, 34 * scale, keys + "     H  Help     Esc  Cancel")
             if self.help and not self.field:
-                rows = (
-                    ["XYZ   Choose plane normal", "C   Cursor / active center"]
-                    if self.a is None
-                    else [
-                        "A   Move row     B handle   Resize",
-                        "1   Gap / pitch     B key   Allow overlap",
-                        "T   Contact     R   Reverse",
-                        "Hold XYZ   Move along world axis",
-                        "V   Plane / view     I   Guides",
-                        "Shift   Fine     Tab   Draw / edit",
-                        "N   Length, gap or pitch",
-                        "Backspace   Back     Ctrl Z   Undo",
+                rows = []
+                if self.edit:
+                    rows.extend(
+                        [
+                            ("DRAG HANDLES", MINT),
+                            ("Drag point A   Move the row", WHITE),
+                            ("Drag point B   Resize or turn", WHITE),
+                        ]
+                    )
+                rows.append(("KEYBOARD", GOLD))
+                if self.a is None:
+                    lines = [
+                        "[X] [Y] [Z]   Plane normal",
+                        "[C]   Cursor / active center",
                     ]
+                else:
+                    lines = [
+                        "Hold [X] [Y] [Z]   World axis",
+                        "[V]   Plane / view     [I]   Guides",
+                        "[Shift]   Fine movement",
+                    ]
+                    if self.b is not None:
+                        lines += [
+                            "[1]   Gap / pitch     [R]   Reverse",
+                            "[B]   Toggle overlap",
+                            "[T]   Center / bottom / top",
+                            "[N]   Length, gap or pitch",
+                            "[Tab]   Draw / edit",
+                        ]
+                    lines += ["[Backspace]   Back     [Ctrl Z]   Undo"]
+                lines.insert(
+                    0,
+                    "[D]   Keep original "
+                    + self.normal
+                    + "   "
+                    + ("ON" if self.keep_depth else "OFF"),
                 )
-                for i, row in enumerate(rows):
-                    tag(175 * scale, h - (108 + i * 32) * scale, row)
+                rows.extend((text, WHITE) for text in lines)
+                step = min(32 * scale, (h - 212 * scale) / len(rows))
+                left = (
+                    max(
+                        [0]
+                        + [
+                            r.x + r.width - self.region.x
+                            for r in self.area.regions
+                            if r.type == "TOOLS"
+                        ]
+                    )
+                    + 12
+                )
+                top = h - 92 * scale
+                size = max(10, min(int(14 * scale), int(step * 0.65)))
+                if bpy.app.version < (4, 0, 0):
+                    blf.size(0, size, 72)
+                else:
+                    blf.size(0, size)
+                right = (
+                    left
+                    + max(blf.dimensions(0, row)[0] for row, _ in rows)
+                    + 32 * scale
+                )
+                bottom = top - step * len(rows) - 12 * scale
+                poly(
+                    "TRIS",
+                    [
+                        (left, bottom),
+                        (right, bottom),
+                        (right, top),
+                        (left, bottom),
+                        (right, top),
+                        (left, top),
+                    ],
+                    DARK,
+                )
+                for i, (row, color) in enumerate(rows):
+                    blf.position(
+                        0,
+                        left + 16 * scale,
+                        top - 6 * scale - (i + 0.5) * step - size * 0.34,
+                        0,
+                    )
+                    blf.color(0, *color)
+                    blf.draw(0, row)
             if self.field:
                 tag(
                     w / 2,

@@ -8,7 +8,7 @@ Draw a line in Blender and spread selected meshes along it. Drag either endpoint
 
 ## Install
 
-Download **Reflow-Line-1.0.0.zip** from Releases. Keep it zipped. In Blender Preferences, use **Add-ons → Install** in 3.6 or **Install from Disk** in 4.2 and later. Enable **Reflow Line**.
+Download **Reflow-Line-1.0.1.zip** from Releases. Keep it zipped. In Blender Preferences, use **Add-ons → Install** in 3.6 or **Install from Disk** in 4.2 and later. Enable **Reflow Line**.
 
 Building from a checkout? Run `python build.py` and install the ZIP in `dist/`. GitHub's automatic source archive contains the whole project and needs this build step.
 
@@ -37,12 +37,17 @@ The result is a set of ordinary Blender objects. The handles last for the curren
 | Tab | Switch between drawing B and editing handles |
 | 1 | Switch between equal clear gaps and equal center pitch |
 | B | Allow overlap or expand the span to fit |
+| D | Keep each original coordinate along the drawing plane normal |
 | T / R | Cycle center, bottom and top contact / reverse order |
 | N | Set outer length, gap or pitch. Tab cycles fields. Distances accept BU, mm, cm and m |
 | H | Show contextual shortcuts |
 | Ctrl Z / Backspace | Undo a layout edit / go back one stage |
 | Esc | Cancel the active input or drag first, then the layout |
 | Enter | Accept input or apply the layout |
+
+## Keep original depth
+
+Press **D** before drawing or while editing. XY keeps each original Z, XZ keeps Y and YZ keeps X. The values come from the start of the operation, even if the preview already moved the objects. Length and spacing use the projected row when tilted. A row pointing straight along the normal has no projected length. Press D again to restore contact placement. T also returns to contact placement.
 
 ## Scope
 
