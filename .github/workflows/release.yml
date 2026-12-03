@@ -5,17 +5,15 @@ on:
       tag:
         description: Existing release tag
         required: true
-        default: v1.1.1
         type: string
   push:
-    branches: [main]
     tags: ['v*']
 permissions:
   contents: write
 jobs:
   release:
     env:
-      RELEASE_TAG: ${{ inputs.tag || (github.ref_type == 'tag' && github.ref_name) || 'v1.1.1' }}
+      RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
