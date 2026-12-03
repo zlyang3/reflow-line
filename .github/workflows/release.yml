@@ -1,15 +1,26 @@
 name: Publish Reflow Line
 on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release tag
+        required: true
+        default: v1.1.1
+        type: string
   push:
+    branches: [main]
     tags: ['v*']
 permissions:
   contents: write
 jobs:
   release:
+    env:
+      RELEASE_TAG: ${{ inputs.tag || (github.ref_type == 'tag' && github.ref_name) || 'v1.1.1' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: refs/tags/${{ env.RELEASE_TAG }}
           persist-credentials: false
       - run: python3 -m unittest discover -s tests
       - run: python3 build.py
@@ -17,10 +28,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          version="${GITHUB_REF_NAME#v}"
+          version="${RELEASE_TAG#v}"
           file="dist/Reflow-Line-$version.zip"
           test -f "$file"
-          gh release create "$GITHUB_REF_NAME" --verify-tag --title "Reflow Line $version" --notes "Draw a line in Blender to arrange selected meshes with equal gaps or equal center spacing. Pick a contact point, snap to geometry and enter precise offsets.
+          gh release create "$RELEASE_TAG" --verify-tag --title "Reflow Line $version" --notes "Draw a line in Blender to arrange selected meshes with equal gaps or equal center spacing. Pick a contact point, snap to geometry and enter precise offsets.
 
           **Install** — Download Reflow-Line-$version.zip below and keep it zipped. In Blender Preferences, use Install from Disk (4.2+) or Add-ons → Install (3.6). Enable Reflow Line.
 
