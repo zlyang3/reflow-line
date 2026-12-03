@@ -4,11 +4,11 @@
 
 Draw a line in Blender and spread selected meshes along it. Drag either endpoint, switch between equal gaps and equal center spacing, or type an exact distance. Objects keep their rotation and scale.
 
-![Eight books arranged with a 30 cm clear gap in Blender](docs/shelf.gif)
+![Align book spines to a shelf edge using the lower-left anchor](docs/anchors.gif)
 
 ## Install
 
-Download **Reflow-Line-1.0.1.zip** from Releases. Keep it zipped. In Blender Preferences, use **Add-ons → Install** in 3.6 or **Install from Disk** in 4.2 and later. Enable **Reflow Line**.
+Download **Reflow-Line-1.1.0.zip** from Releases. Keep it zipped. In Blender Preferences, use **Add-ons → Install** in 3.6 or **Install from Disk** in 4.2 and later. Enable **Reflow Line**.
 
 Building from a checkout? Run `python build.py` and install the ZIP in `dist/`. GitHub's automatic source archive contains the whole project and needs this build step.
 
@@ -17,12 +17,22 @@ Tested on Windows with Blender 3.6.9, 4.2.1, 4.5.17, 5.2.5 and 5.3.0.
 ## Try the bookshelf
 
 1. Open [Shelf.blend](examples/Shelf.blend). Eight books are selected.
-2. In Object Mode, press **F3** and run **Reflow Line**. Press **C** to use the 3D cursor at shelf height.
-3. Click near the left edge and move right. Press **T** once to rest the books on their bottoms.
-4. Click to set B. Drag A to move the row or B to change its length and direction.
-5. Press **N**, then **Tab** to select Gap. Type `30cm` and press **Enter**. Press **Enter** again to finish.
+2. In Object Mode, press **F3** and run **Reflow Line**. Turn on **S** for geometry snapping.
+3. Click the **bottom-left dot** in the anchor grid. Hover over the inside left corner of the front shelf edge. The translucent box shows where the first book will sit.
+4. Click the vertex for A. Draw right along the front edge and click the opposite inside corner for B. Each book now rests on the shelf with its spine flush, even though their depths differ.
+5. Drag A to move the row or B to resize it. Press **Enter** to apply.
+
+To inset the spines, press **N** before A, type `5cm` in Side offset and confirm. Tab moves to Normal offset. Both fields also appear after the spacing fields once the row exists. Positive offsets follow the positive side and normal directions. Enter zero to clear an offset.
 
 The result is a set of ordinary Blender objects. The handles last for the current operation. Blender Undo restores the previous arrangement.
+
+## Choosing an anchor
+
+The nine dots represent the starting cross-section of each projected bounding box. Click the fixed grid or hold **Space** to freeze the preview and click a dot on the object. Use the grid if dots overlap in the current view. Choosing a dot replaces both keep-position modes.
+
+Columns select the negative side, center or positive side. Rows select top, center or bottom. Side is the plane normal crossed with the direction from A to B. On XY, drawing toward +X makes the left column the low-Y edge. Drawing in reverse swaps the sides. Before B, the preview assumes +X (+Y on YZ). The first object and its footprint can change as you draw.
+
+**S** targets vertices, edge midpoints and edges of other visible meshes. A can set the plane depth. A locked plane or axis can project a later target, and overlap prevention can expand a row. Hidden edges of visible meshes may be picked. The tool does not infer intersections between separate surfaces. Toggle S off and on to refresh references.
 
 ## Controls
 
@@ -38,12 +48,17 @@ The result is a set of ordinary Blender objects. The handles last for the curren
 | 1 | Switch between equal clear gaps and equal center pitch |
 | B | Allow overlap or expand the span to fit |
 | D | Keep each original coordinate along the drawing plane normal |
+| S | Toggle geometry snapping |
+| Space + click | Pick a cross-section dot directly |
+| G | Cycle side center, negative, positive or keep original lateral position |
 | T / R | Cycle center, bottom and top contact / reverse order |
-| N | Set outer length, gap or pitch. Tab cycles fields. Distances accept BU, mm, cm and m |
+| N | Set offsets, outer length, gap or pitch. Tab cycles fields. Distances accept BU, mm, cm and m |
 | H | Show contextual shortcuts |
 | Ctrl Z / Backspace | Undo a layout edit / go back one stage |
 | Esc | Cancel the active input or drag first, then the layout |
 | Enter | Accept input or apply the layout |
+
+![Set an exact 30 cm gap](docs/shelf.gif)
 
 ## Keep original depth
 
@@ -53,7 +68,7 @@ Press **D** before drawing or while editing. XY keeps each original Z, XZ keeps 
 
 Select at least two independent editable meshes with unlocked locations, no parents and no constraints. Spacing uses evaluated mesh extents projected along the row. Fit prevents overlap between adjacent projected spans. It does not check collisions against the rest of the scene. Contact is relative to the selected plane normal projected perpendicular to the row. For predictable grounding, choose a normal that is not parallel to the row.
 
-Reflow Line works offline and can be installed alongside **Reflow**. Line handles a single row of existing objects. The full edition adds grids, linked copies, geometry picking, layout axes and orientation controls.
+Reflow Line works offline and can be installed alongside **Reflow**. Line handles a single row of existing objects. The full edition adds grids, linked copies, face and edge direction matching, layout axes and orientation controls.
 
 ## Development
 

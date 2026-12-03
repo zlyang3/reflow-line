@@ -2,13 +2,14 @@
 bl_info = {
     "name": "Reflow Line",
     "author": "Reflow",
-    "version": (1, 0, 1),
+    "version": (1, 1, 0),
     "blender": (3, 6, 0),
     "location": "Object > Reflow Line",
     "description": "Draw and edit one row of existing meshes",
     "category": "Object",
 }
-import bpy, blf, gpu
+import bpy, blf, gpu, math
+from .picking import References
 from mathutils import Vector as V
 from bpy_extras import view3d_utils as view
 from gpu_extras.batch import batch_for_shader
@@ -88,7 +89,12 @@ class REFLOWLINE_OT_draw(bpy.types.Operator):
         ) = self.pitch = self.reverse = self.cursor = self.help = False
         self.allow = self.guides = True
         self.keep_depth = False
-        self.contact = 0
+        self.side = self.contact = 0
+        self.side_offset = self.normal_offset = 0.0
+        self.refs = self.marker = None
+        self.frozen = False
+        self.preview_cache = {}
+        self.cage = None
         self.history = []
         self.msg = ""
         self.hint = None
@@ -144,6 +150,9 @@ class REFLOWLINE_OT_draw(bpy.types.Operator):
             self.allow,
             self.keep_depth,
             self.contact,
+            self.side,
+            self.side_offset,
+            self.normal_offset,
             self.free,
             self.guides,
             self.origin,
@@ -152,6 +161,7 @@ class REFLOWLINE_OT_draw(bpy.types.Operator):
         )
 
     def restore(self, s):
+        self.marker = None
         (
             self.a,
             self.b,
@@ -162,6 +172,9 @@ class REFLOWLINE_OT_draw(bpy.types.Operator):
             self.allow,
             self.keep_depth,
             self.contact,
+            self.side,
+            self.side_offset,
+            self.normal_offset,
             self.free,
             self.guides,
             self.origin,
@@ -182,6 +195,98 @@ class REFLOWLINE_OT_draw(bpy.types.Operator):
     def row_vector(self, delta):
         return self.planar(delta) if self.keep_depth else delta
 
+    def frame(self, u):
+        n = AX[self.normal]
+        n = n - u * n.dot(u)
+        if n.length < 1e-5:
+            n = u.orthogonal()
+        n.normalize()
+        return u, n.cross(u), n
+
+    def extents(self, o, axes):
+        pts = self.items[o][1]
+        result = []
+        for d in axes:
+            values = [p.dot(d) for p in pts]
+            lo, hi = min(values), max(values)
+            result.append(((lo + hi) / 2, lo, hi))
+        return result
+
+    def cross_shift(self, origin, axes, ext):
+        _, side, n = axes
+        lateral = (
+            0
+            if self.side == 3
+            else origin.dot(side) + self.side_offset - ext[1][self.side]
+        )
+        depth = (
+            0
+            if self.keep_depth
+            else origin.dot(n) + self.normal_offset - ext[2][self.contact]
+        )
+        return side * lateral + n * depth
+
+    def section(self, origin, axes, ext, shift):
+        u, side, n = axes
+        return {
+            (i, j): u * ext[0][1] + side * ext[1][i] + n * ext[2][j] + shift
+            for i in range(3)
+            for j in range(3)
+        }
+
+    def preview_box(self):
+        p = self.a if self.a is not None else self.hover
+        if p is None:
+            return None
+        u = AX["Y" if self.normal == "X" else "X"]
+        axes = self.frame(u)
+        key = (self.normal, self.reverse)
+        if key not in self.preview_cache:
+            o = sorted(
+                self.items,
+                key=lambda o: (self.items[o][2].dot(u), o.name),
+                reverse=self.reverse,
+            )[0]
+            self.preview_cache[key] = (o.name, self.extents(o, axes))
+        name, ext = self.preview_cache[key]
+        shift = self.cross_shift(p, axes, ext) + u * (p.dot(u) - ext[0][1])
+        return name, self.section(p, axes, ext, shift), u * (ext[0][2] - ext[0][1])
+
+    def panel(self):
+        k = min(
+            1.45,
+            max(0.9, self.region.width / 1200),
+            max(0.85, self.region.height / 600),
+        )
+        right = min(
+            [self.region.width]
+            + [
+                r.x - self.region.x
+                for r in self.area.regions
+                if r.type == "UI" and r.width > 5
+            ]
+        )
+        center = V((right - 105 * k, self.region.height - 205 * k))
+        return (
+            center,
+            k,
+            {
+                (i, j): center + V((x, y)) * (31 * k)
+                for i, x in enumerate((0, -1, 1))
+                for j, y in enumerate((0, -1, 1))
+            },
+        )
+
+    def choose(self, key):
+        self.history.append(self.state())
+        self.side, self.contact = key
+        self.keep_depth = False
+        self.refresh()
+
+    def pick(self, q):
+        self.marker = self.refs.pick(self, q) if self.refs else None
+        return self.marker[0].copy() if self.marker else None
+
     def refresh(self):
         if self.b is None:
             self.end = None
@@ -189,12 +294,7 @@ class REFLOWLINE_OT_draw(bpy.types.Operator):
             return
         direction = self.row_vector(self.b - self.a)
         u = direction.normalized()
-        n = AX[self.normal]
-        n = n - u * n.dot(u)
-        if n.length < 1e-5:
-            n = u.orthogonal()
-        n.normalize()
-        side = n.cross(u)
+        axes = self.frame(u)
         self.sorted_items = self.order or tuple(
             sorted(self.items, key=lambda o: (self.items[o][2].dot(u), o.name))
         )
@@ -202,19 +302,13 @@ class REFLOWLINE_OT_draw(bpy.types.Operator):
         offsets = []
         self.sizes = []
         for o in order:
-            loc, pts, mid = self.items[o]
-            xs = [p.dot(u) for p in pts]
-            lo = min(xs)
-            hi = max(xs)
-            self.sizes.append(hi - lo)
-            depth = (
-                mid.dot(n)
-                if not self.contact
-                else (min if self.contact == 1 else max)(p.dot(n) for p in pts)
-            )
+            ext = self.extents(o, axes)
+            self.sizes.append(ext[0][2] - ext[0][1])
             offsets.append(
-                loc + self.a - u * ((lo + hi) / 2) - side * mid.dot(side) - n * depth
+                self.cross_shift(self.a, axes, ext) + u * (self.a.dot(u) - ext[0][0])
             )
+            if o == order[0]:
+                first_ext = ext
         raw = direction.length
         self.length = (
             raw if self.allow else max(raw, minimum_span(self.sizes, self.pitch))
@@ -227,7 +321,10 @@ class REFLOWLINE_OT_draw(bpy.types.Operator):
             else (self.length - sum(self.sizes)) / (len(xs) - 1)
         )
         for o, base, x in zip(order, offsets, xs):
-            target = base + u * x
+            shift = base + u * x
+            if o == order[0]:
+                self.cage = self.section(self.a, axes, first_ext, shift)
+            target = self.items[o][0] + shift
             if self.keep_depth:
                 index = "XYZ".index(self.normal)
                 target[index] = self.items[o][0][index]
@@ -245,11 +342,14 @@ class REFLOWLINE_OT_draw(bpy.types.Operator):
         self.msg = ""
         self.hint = None
         if self.a is None:
-            self.hover = self.hit(q, self.origin)
+            self.hover = self.pick(q)
+            if self.hover is None:
+                self.hover = self.hit(q, self.origin)
             if self.hover is None:
                 self.msg = "Edge-on plane. Orbit or choose another normal."
             return
         if self.edit and not self.grip:
+            self.marker = None
             return
         if self.anchor is None:
             self.rebase(self.mouse)
@@ -265,7 +365,16 @@ class REFLOWLINE_OT_draw(bpy.types.Operator):
         raw = base + (hit - old) * (0.1 if fine else 1)
         self.anchor = (raw, hit, matrix)
         p = raw
-        if self.guides and not self.axis and self.grip != "A":
+        snap = self.pick(q)
+        if snap is not None:
+            if self.axis:
+                d = AX[self.axis]
+                p = base + d * (snap - base).dot(d)
+            elif self.free:
+                p = snap
+            else:
+                p = base + self.planar(snap - base)
+        elif self.guides and not self.axis and self.grip != "A":
             options = []
             directions = dict(AX)
             if self.grip == "B":
@@ -327,6 +436,16 @@ class REFLOWLINE_OT_draw(bpy.types.Operator):
         if self.text:
             try:
                 value = distance(self.text, c.scene.unit_settings.scale_length)
+                if self.field in ("Side offset", "Normal offset"):
+                    if self.field == "Side offset":
+                        self.side_offset = value
+                        if self.side == 3:
+                            self.side = 0
+                    else:
+                        self.normal_offset = value
+                        self.keep_depth = False
+                    self.refresh()
+                    return self.next_field(k, e.shift)
                 length = span(self.sizes, self.field, value)
                 if self.field != "Length":
                     self.pitch = self.field == "Pitch"
@@ -336,9 +455,15 @@ class REFLOWLINE_OT_draw(bpy.types.Operator):
             except ValueError as err:
                 self.msg = str(err)
                 return
+        self.next_field(k, e.shift)
+
+    def next_field(self, k, shift):
         if k == "TAB":
-            fields = ["Length", "Gap", "Pitch"]
-            self.field = fields[(fields.index(self.field) + (-1 if e.shift else 1)) % 3]
+            fields = (["Length", "Gap", "Pitch"] if self.b is not None else []) + [
+                "Side offset",
+                "Normal offset",
+            ]
+            self.field = fields[(fields.index(self.field) + (-1 if shift else 1)) % 3]
             self.text = ""
         else:
             self.history.append(self.saved)
@@ -378,6 +503,34 @@ class REFLOWLINE_OT_draw(bpy.types.Operator):
             or (k == "LEFTMOUSE" and e.alt)
         ):
             return {"PASS_THROUGH"}
+        if k == "SPACE" and not self.grip:
+            if e.value not in {"PRESS", "RELEASE"}:
+                return run
+            self.frozen = press
+            if not press:
+                self.rebase(q)
+            return run
+        if not self.grip and k in {"MOUSEMOVE", "LEFTMOUSE"}:
+            center, scale, nodes = self.panel()
+            inside = (
+                abs(q.x - center.x) < 91 * scale and abs(q.y - center.y) < 83 * scale
+            )
+            if inside or self.frozen:
+                if press and k == "LEFTMOUSE":
+                    if not inside:
+                        box = self.preview_box() if self.b is None else None
+                        points = (
+                            box[1] if box else self.cage if self.b is not None else {}
+                        )
+                        nodes = {key: self.screen(p) for key, p in points.items()}
+                    hits = [
+                        ((q - xy).length, key)
+                        for key, xy in nodes.items()
+                        if xy is not None
+                    ]
+                    if hits and min(hits)[0] < 16 * scale:
+                        self.choose(min(hits)[1])
+                return run
         if k == "MOUSEMOVE":
             self.move(q, e.shift)
             self.mouse = q
@@ -385,7 +538,7 @@ class REFLOWLINE_OT_draw(bpy.types.Operator):
         if k == "LEFTMOUSE" and e.value == "RELEASE" and self.grip:
             self.move(q, e.shift)
             self.history.append(self.saved)
-            self.grip = self.axis = self.anchor = self.hint = None
+            self.grip = self.axis = self.anchor = self.hint = self.marker = None
             return run
         if k == self.axis and e.value == "RELEASE":
             self.axis = None
@@ -409,6 +562,22 @@ class REFLOWLINE_OT_draw(bpy.types.Operator):
             elif self.history:
                 self.restore(self.history.pop())
             return run
+        if k == "S":
+            self.refs = None if self.refs else References(c, self.items)
+            self.marker = None
+            self.move(q)
+            return run
+        if k in {"G", "T"}:
+            if not self.grip:
+                self.history.append(self.state())
+            if k == "G":
+                self.side = (self.side + 1) % 4
+            elif self.keep_depth:
+                self.keep_depth = False
+            else:
+                self.contact = (self.contact + 1) % 3
+            self.refresh()
+            return run
         if k == "D":
             if (
                 not self.keep_depth
@@ -426,7 +595,7 @@ class REFLOWLINE_OT_draw(bpy.types.Operator):
         if k in AX:
             if self.a is None:
                 self.normal = k
-                self.hover = self.hit(q, self.origin)
+                self.move(q)
             else:
                 self.axis = k
                 self.hint = None
@@ -437,7 +606,7 @@ class REFLOWLINE_OT_draw(bpy.types.Operator):
             self.origin = (
                 c.scene.cursor.location.copy() if self.cursor else self.home.copy()
             )
-            self.hover = self.hit(q, self.origin)
+            self.move(q)
             return run
         if k in {"I", "V"}:
             if k == "I":
@@ -455,7 +624,7 @@ class REFLOWLINE_OT_draw(bpy.types.Operator):
             if self.edit:
                 self.edit = False
             else:
-                self.a = self.b = self.order = None
+                self.a = self.b = self.order = self.marker = None
             self.axis = self.anchor = self.hint = None
             self.refresh()
             return run
@@ -473,7 +642,9 @@ class REFLOWLINE_OT_draw(bpy.types.Operator):
                     self.rebase(q)
                 return run
             if self.a is None:
-                p = self.hit(q, self.origin)
+                p = self.pick(q)
+                if p is None:
+                    p = self.hit(q, self.origin)
                 if p is not None:
                     self.history.append(self.state())
                     self.a = p
@@ -483,7 +654,12 @@ class REFLOWLINE_OT_draw(bpy.types.Operator):
             if self.b is not None:
                 self.order = self.sorted_items
                 self.edit = True
-                self.axis = self.hint = self.anchor = None
+                self.axis = self.hint = self.anchor = self.marker = None
+            return run
+        if k == "N" and self.b is None:
+            self.saved = self.state()
+            self.text = ""
+            self.field = "Side offset"
             return run
         if self.b is None:
             return run
@@ -495,7 +671,7 @@ class REFLOWLINE_OT_draw(bpy.types.Operator):
             self.text = ""
             self.field = "Length"
             return run
-        if k not in {"TAB", "ONE", "B", "R", "T"}:
+        if k not in {"TAB", "ONE", "B", "R"}:
             return run
         self.history.append(self.state())
         if k == "TAB":
@@ -508,11 +684,6 @@ class REFLOWLINE_OT_draw(bpy.types.Operator):
             self.allow = not self.allow
         if k == "R":
             self.reverse = not self.reverse
-        if k == "T":
-            if self.keep_depth:
-                self.keep_depth = False
-            else:
-                self.contact = (self.contact + 1) % 3
         self.refresh()
         return run
 
@@ -524,6 +695,7 @@ class REFLOWLINE_OT_draw(bpy.types.Operator):
         )
 
         def poly(mode, points, color):
+            gpu.state.blend_set("ALPHA")
             shader.bind()
             shader.uniform_float("color", color)
             batch_for_shader(shader, mode, {"pos": points}).draw(shader)
@@ -564,6 +736,108 @@ class REFLOWLINE_OT_draw(bpy.types.Operator):
             blf.color(0, *color)
             blf.draw(0, text)
 
+        def dot(q, r, color):
+            ring = [
+                q + V((math.cos(i * math.pi / 10), math.sin(i * math.pi / 10))) * r
+                for i in range(20)
+            ]
+            poly(
+                "TRIS", [p for i in range(20) for p in (q, ring[i - 1], ring[i])], color
+            )
+
+        def picker():
+            box = self.preview_box() if self.b is None else None
+            nodes = box[1] if box else self.cage if self.b is not None else {}
+            corners = [(1, 1), (2, 1), (2, 2), (1, 2)]
+            if box:
+                name, _, d = box
+                front = [nodes[k] for k in corners]
+                back = [p + d for p in front]
+                faces = [front, back] + [
+                    [front[i - 1], front[i], back[i], back[i - 1]] for i in range(4)
+                ]
+                for face in faces:
+                    pts = [self.screen(p) for p in face]
+                    if any(p is None for p in pts):
+                        continue
+                    poly(
+                        "TRIS",
+                        [pts[i] for i in (0, 1, 2, 0, 2, 3)],
+                        (0.18, 0.94, 0.83, 0.10),
+                    )
+                    poly("LINE_STRIP", pts + [pts[0]], (0.34, 1, 0.86, 0.7))
+                tag(
+                    w / 2,
+                    80 * scale,
+                    "Preview   "
+                    + name
+                    + "    /    +"
+                    + ("Y" if self.normal == "X" else "X")
+                    + " until B",
+                    MINT,
+                )
+            chosen = (
+                (self.side, self.contact)
+                if not self.keep_depth and self.side != 3
+                else None
+            )
+            if box or self.frozen:
+                for key in sorted(nodes, key=lambda key: key == chosen):
+                    q = self.screen(nodes[key])
+                    if q is not None:
+                        dot(q, 6 if key == chosen else 4, DARK)
+                        dot(
+                            q,
+                            4 if key == chosen else 2,
+                            GOLD if key == chosen else WHITE,
+                        )
+            if chosen in nodes:
+                anchor = self.a if self.a is not None else self.hover
+                if anchor is not None and (nodes[chosen] - anchor).length > 1e-6:
+                    line(anchor, nodes[chosen], GOLD)
+            if self.marker:
+                q = self.screen(self.marker[0])
+                if q is not None:
+                    dot(q, 8, GOLD)
+                    dot(q, 5, DARK)
+                    label = self.marker[1]
+                    actual = self.moving() if self.b is not None else self.a
+                    if actual is not None and (actual - self.marker[0]).length > 1e-5:
+                        line(self.marker[0], actual, GOLD)
+                        label += " / constrained"
+                    tag(q.x, q.y + 32 * scale, label, GOLD)
+            center, k, buttons = self.panel()
+            x, y = center
+            pts = [
+                center + V((i, j)) * k
+                for i, j in [(-90, -82), (90, -82), (90, 82), (-90, 82)]
+            ]
+            poly("TRIS", [pts[i] for i in (0, 1, 2, 0, 2, 3)], DARK)
+            tag(x, y + 62 * k, "Pick anchor", MINT)
+            for i in range(3):
+                poly(
+                    "LINES",
+                    [buttons[i, 1], buttons[i, 2], buttons[1, i], buttons[2, i]],
+                    (0.4, 0.55, 0.64, 1),
+                )
+            for key, q in buttons.items():
+                dot(q, 8 * k, GOLD if key == chosen else WHITE)
+                dot(q, 4 * k, GOLD if key == chosen else DARK)
+            side = ["Center", "Side -", "Side +", "Keep side"][self.side]
+            depth = (
+                "Keep " + self.normal
+                if self.keep_depth
+                else ["Center", "Bottom", "Top"][self.contact]
+            )
+            tag(x, y - 61 * k, side + " / " + depth, GOLD)
+            tag(x, y - 98 * k, "Space + click on object")
+            if self.side_offset or self.normal_offset:
+                tag(
+                    x,
+                    y - 132 * k,
+                    f"Side {self.side_offset:+g}    Up {self.normal_offset:+g} BU",
+                )
+
         old = gpu.state.blend_get()
         gpu.state.blend_set("ALPHA")
         try:
@@ -585,7 +859,8 @@ class REFLOWLINE_OT_draw(bpy.types.Operator):
                     + ("   /   Keep original " + self.normal if self.keep_depth else "")
                 )
                 + "     /     Guides "
-                + ("on" if self.guides else "off"),
+                + ("on" if self.guides else "off")
+                + ("    /    Snap ON" if self.refs else ""),
                 MINT,
             )
             if self.a is None:
@@ -599,7 +874,7 @@ class REFLOWLINE_OT_draw(bpy.types.Operator):
                         )
                 xy = self.screen(self.hover)
                 if xy is not None:
-                    tag(*xy, "A", MINT)
+                    tag(xy.x - 24 * scale, xy.y, "A", MINT)
             else:
                 key = self.axis or self.hint
                 if key == "Length":
@@ -641,8 +916,9 @@ class REFLOWLINE_OT_draw(bpy.types.Operator):
                     xy = self.screen(p)
                     if xy is not None:
                         tag(*xy, name, MINT)
+            picker()
             keys = (
-                "Click  Place A     XYZ  Plane     C  Cursor / return"
+                "Click  Place A    S  Snap    G / T  Anchor    N  Offset"
                 if self.a is None
                 else (
                     "Drag endpoints     Enter  Apply"
@@ -678,7 +954,6 @@ class REFLOWLINE_OT_draw(bpy.types.Operator):
                         lines += [
                             "[1]   Gap / pitch     [R]   Reverse",
                             "[B]   Toggle overlap",
-                            "[T]   Center / bottom / top",
                             "[N]   Length, gap or pitch",
                             "[Tab]   Draw / edit",
                         ]
@@ -690,6 +965,11 @@ class REFLOWLINE_OT_draw(bpy.types.Operator):
                     + "   "
                     + ("ON" if self.keep_depth else "OFF"),
                 )
+                lines += [
+                    "[G] Side    [T] Height",
+                    "[S] Geometry snap    [N] Offsets",
+                    "Hold Space   Pick on object",
+                ]
                 rows.extend((text, WHITE) for text in lines)
                 step = min(32 * scale, (h - 212 * scale) / len(rows))
                 left = (
@@ -737,6 +1017,16 @@ class REFLOWLINE_OT_draw(bpy.types.Operator):
                     blf.color(0, *color)
                     blf.draw(0, row)
             if self.field:
+                current = {
+                    "Side offset": self.side_offset,
+                    "Normal offset": self.normal_offset,
+                }.get(self.field)
+                if current is not None:
+                    tag(
+                        w / 2,
+                        h - 176 * scale,
+                        f"Current {current:+g} BU    /    Enter 0 to reset",
+                    )
                 tag(
                     w / 2,
                     h - 106 * scale,

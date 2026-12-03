@@ -15,7 +15,7 @@ def run():
     rv = sp.region_3d
     for path, module in [
         (os.environ.get("FULL_ZIP"), "reflow"),
-        (root / "dist/Reflow-Line-1.0.1.zip", "reflow_line"),
+        (root / "dist/Reflow-Line-1.1.0.zip", "reflow_line"),
     ]:
         if path:
             assert bpy.ops.preferences.addon_install(
@@ -213,6 +213,109 @@ def run():
         (bpy.data.objects[n].location - v).length < 1e-5 for n, v in saved.items()
     )
     print("UNDO AND CANCEL PASS", flush=True)
+    # The inside corners belong to the unselected shelf. No preconfigured anchors.
+    with c.temp_override(area=a, region=r):
+        assert bpy.ops.object.reflow_line("INVOKE_DEFAULT") == {"RUNNING_MODAL"}
+    left, right = V((-4.28, -0.95, 0)), V((4.28, -0.95, 0))
+    send("MOUSEMOVE", left)
+    yield
+    t = active[0]
+    send("S", left)
+    yield
+    assert t.marker[1] == "Vertex" and (t.hover - left).length < 1e-5
+    for factor, kind in [(0.5, "Midpoint"), (0.26, "Edge"), (0, "Vertex")]:
+        target = left.lerp(right, factor)
+        send("MOUSEMOVE", target)
+        yield
+        assert t.marker[1] == kind and (t.hover - target).length < 0.02, (
+            kind,
+            t.marker,
+        )
+    snap(40)
+    send("SPACE", left)
+    yield
+    send("LEFTMOUSE", t.preview_box()[1][1, 1])
+    yield
+    assert (t.side, t.contact) == (1, 1) and t.a is None
+    send("SPACE", left, "RELEASE")
+    yield
+    for key in [(2, 2), (1, 1)]:
+        q = t.panel()[2][key]
+        w.event_simulate(
+            type="LEFTMOUSE", value="PRESS", x=r.x + round(q.x), y=r.y + round(q.y)
+        )
+        yield
+        assert (t.side, t.contact) == key and t.a is None
+    send("MOUSEMOVE", left)
+    yield
+    assert (t.preview_box()[1][1, 1] - left).length < 1e-5
+    snap(41)
+    send("N", left)
+    yield
+    for key, ch in [("FIVE", "5"), ("C", "c"), ("M", "m")]:
+        send(key, unicode=ch)
+        yield
+    send("TAB")
+    yield
+    send("TWO", unicode="2")
+    yield
+    send("C", unicode="c")
+    yield
+    send("M", unicode="m")
+    yield
+    send("RET")
+    yield
+    assert abs(t.side_offset - 0.05) < 1e-6 and abs(t.normal_offset - 0.02) < 1e-6
+    send("MOUSEMOVE", left)
+    yield
+    preview = t.preview_box()[1][1, 1].copy()
+    send("LEFTMOUSE", left)
+    yield
+    for i in range(21):
+        send("MOUSEMOVE", left.lerp(right, 0.58 + 0.42 * i / 20))
+        yield
+        snap(42 + i)
+    assert t.marker[1] == "Vertex" and (t.end - right).length < 1e-5
+    send("LEFTMOUSE", right)
+    yield
+    assert (t.cage[1, 1] - preview).length < 1e-5
+    for o in c.selected_objects:
+        pts = mod.bounds(o, c.evaluated_depsgraph_get())
+        assert abs(min(p.y for p in pts) + 0.90) < 1e-5
+        assert abs(min(p.z for p in pts) - 0.02) < 1e-5
+    snap(63)
+    send("Z", ctrl=True)
+    yield
+    assert t.a is None
+    send("Z", ctrl=True)
+    yield
+    assert not t.side_offset and not t.normal_offset
+    send("LEFTMOUSE", left)
+    yield
+    send("MOUSEMOVE", right)
+    yield
+    send("LEFTMOUSE", right)
+    yield
+    for o in c.selected_objects:
+        pts = mod.bounds(o, c.evaluated_depsgraph_get())
+        assert (
+            abs(min(p.y for p in pts) + 0.95) < 1e-5
+            and abs(min(p.z for p in pts)) < 1e-5
+        )
+    snap(64)
+    send("G")
+    yield
+    send("G")
+    yield
+    assert t.side == 3
+    for o in c.selected_objects:
+        assert abs(o.location.y - saved[o.name].y) < 1e-5
+    send("ESC")
+    yield
+    print(
+        "ANCHOR GRID, VERTEX SNAP, PREVIEW, OFFSETS AND FLUSH PLACEMENT PASS",
+        flush=True,
+    )
     if os.environ.get("FULL_ZIP"):
         bpy.ops.preferences.addon_disable(module="reflow_line")
         assert bpy.ops.object.reflow_draw.get_rna_type()
