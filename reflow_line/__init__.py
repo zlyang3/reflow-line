@@ -2,7 +2,7 @@
 bl_info = {
     "name": "Reflow Line",
     "author": "Reflow",
-    "version": (1, 1, 0),
+    "version": (1, 1, 1),
     "blender": (3, 6, 0),
     "location": "Object > Reflow Line",
     "description": "Draw and edit one row of existing meshes",
@@ -417,6 +417,51 @@ class REFLOWLINE_OT_draw(bpy.types.Operator):
         self.reset_objects()
         self.close()
 
+    def fields(self):
+        return (["Length", "Gap", "Pitch"] if self.b is not None else []) + [
+            "Side offset",
+            "Normal offset",
+        ]
+
+    def input_layout(self):
+        w, h = self.region.width, self.region.height
+        k = min(bpy.context.preferences.system.ui_scale, 1.55, w / 370, h / 440)
+        right = min(
+            [w]
+            + [
+                r.x - self.region.x
+                for r in self.area.regions
+                if r.type == "UI" and r.width > 5
+            ]
+        )
+        x = max(4, right - 350 * k)
+        top = h - 94 * k
+        return (
+            x,
+            top,
+            k,
+            {name: top - (61 + i * 33) * k for i, name in enumerate(self.fields())},
+        )
+
+    def field_value(self, name):
+        if name == "Side offset":
+            return f"{self.side_offset:g}" + (" (off)" if self.side == 3 else "")
+        if name == "Normal offset":
+            return f"{self.normal_offset:g}" + (" (off)" if self.keep_depth else "")
+        if name == "Length":
+            return f"{self.length:.4g}"
+        if (name == "Pitch") == self.pitch:
+            return f"{self.value:.4g}"
+        return (
+            "varies"
+            if max(
+                abs((a + b) - (self.sizes[0] + self.sizes[1]))
+                for a, b in zip(self.sizes, self.sizes[1:])
+            )
+            > 1e-5
+            else f"{self.value+(1 if not self.pitch else -1)*(self.sizes[0]+self.sizes[1])/2:.4g}"
+        )
+
     def numeric(self, c, e):
         k = e.type
         if e.value != "PRESS":
@@ -429,7 +474,18 @@ class REFLOWLINE_OT_draw(bpy.types.Operator):
         if k == "BACK_SPACE":
             self.text = self.text[:-1]
             return
-        if k not in {"TAB", "RET", "NUMPAD_ENTER"}:
+        selected = None
+        if k == "LEFTMOUSE":
+            x, _, scale, rows = self.input_layout()
+            q = self.xy(e)
+            if x <= q.x <= x + 328 * scale:
+                selected = next(
+                    (name for name, y in rows.items() if abs(q.y - y) <= 16 * scale),
+                    None,
+                )
+            if not selected or selected == self.field:
+                return
+        if k not in {"TAB", "RET", "NUMPAD_ENTER", "LEFTMOUSE"}:
             if e.unicode and e.unicode.lower() in "0123456789.-+ bumc":
                 self.text += e.unicode.lower()
             return
@@ -445,7 +501,7 @@ class REFLOWLINE_OT_draw(bpy.types.Operator):
                         self.normal_offset = value
                         self.keep_depth = False
                     self.refresh()
-                    return self.next_field(k, e.shift)
+                    return self.next_field(k, e.shift, selected)
                 length = span(self.sizes, self.field, value)
                 if self.field != "Length":
                     self.pitch = self.field == "Pitch"
@@ -455,15 +511,17 @@ class REFLOWLINE_OT_draw(bpy.types.Operator):
             except ValueError as err:
                 self.msg = str(err)
                 return
-        self.next_field(k, e.shift)
+        self.next_field(k, e.shift, selected)
 
-    def next_field(self, k, shift):
-        if k == "TAB":
-            fields = (["Length", "Gap", "Pitch"] if self.b is not None else []) + [
-                "Side offset",
-                "Normal offset",
-            ]
-            self.field = fields[(fields.index(self.field) + (-1 if shift else 1)) % 3]
+    def next_field(self, k, shift, selected):
+        if k == "TAB" or selected:
+            fields = self.fields()
+            self.field = (
+                selected
+                or fields[
+                    (fields.index(self.field) + (-1 if shift else 1)) % len(fields)
+                ]
+            )
             self.text = ""
         else:
             self.history.append(self.saved)
@@ -916,7 +974,8 @@ class REFLOWLINE_OT_draw(bpy.types.Operator):
                     xy = self.screen(p)
                     if xy is not None:
                         tag(*xy, name, MINT)
-            picker()
+            if not self.field:
+                picker()
             keys = (
                 "Click  Place A    S  Snap    G / T  Anchor    N  Offset"
                 if self.a is None
@@ -1017,23 +1076,72 @@ class REFLOWLINE_OT_draw(bpy.types.Operator):
                     blf.color(0, *color)
                     blf.draw(0, row)
             if self.field:
-                current = {
-                    "Side offset": self.side_offset,
-                    "Normal offset": self.normal_offset,
-                }.get(self.field)
-                if current is not None:
-                    tag(
-                        w / 2,
-                        h - 176 * scale,
-                        f"Current {current:+g} BU    /    Enter 0 to reset",
+                x, top, k, rows = self.input_layout()
+
+                def rect(left, bottom, right, upper, color):
+                    poly(
+                        "TRIS",
+                        [
+                            (left, bottom),
+                            (right, bottom),
+                            (right, upper),
+                            (left, bottom),
+                            (right, upper),
+                            (left, upper),
+                        ],
+                        color,
                     )
-                tag(
-                    w / 2,
-                    h - 106 * scale,
-                    self.field + "     " + self.text + "|    BU / mm / cm / m",
+
+                def text(dx, y, t, color=WHITE, size=14):
+                    px = max(9, round(size * k))
+                    if bpy.app.version < (4, 0, 0):
+                        blf.size(0, px, 72)
+                    else:
+                        blf.size(0, px)
+                    blf.position(0, x + dx * k, y - px * 0.34, 0)
+                    blf.color(0, *color)
+                    blf.draw(0, t)
+
+                last = min(rows.values())
+                rect(x, last - 84 * k, x + 328 * k, top, DARK)
+                text(
+                    16,
+                    top - 23 * k,
+                    "Row dimensions" if self.b is not None else "Placement offsets",
                     MINT,
+                    16,
                 )
-                tag(w / 2, h - 140 * scale, "Tab  Next     Enter  Set     Esc  Discard")
+                text(268, top - 23 * k, "BU", WHITE, 12)
+                for name, y in rows.items():
+                    focus = name == self.field
+                    if focus:
+                        rect(
+                            x + 7 * k,
+                            y - 15 * k,
+                            x + 321 * k,
+                            y + 15 * k,
+                            (0.10, 0.19, 0.22, 1),
+                        )
+                        rect(x + 7 * k, y - 15 * k, x + 10 * k, y + 15 * k, MINT)
+                    text(17, y, name, MINT if focus else WHITE)
+                    value = self.field_value(name)
+                    if focus:
+                        value = (self.text[-14:] + "|") if self.text else "|   " + value
+                    text(162, y, value)
+                text(
+                    16,
+                    last - 37 * k,
+                    "Click a row or Tab     BU / mm / cm / m",
+                    WHITE,
+                    12,
+                )
+                text(
+                    16,
+                    last - 63 * k,
+                    "Enter   Set values       Esc   Discard",
+                    MINT,
+                    13,
+                )
             if self.msg:
                 tag(w / 2, 116 * scale, self.msg, GOLD)
         finally:

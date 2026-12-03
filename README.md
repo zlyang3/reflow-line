@@ -8,7 +8,7 @@ Draw a line in Blender and spread selected meshes along it. Drag either endpoint
 
 ## Install
 
-Download **Reflow-Line-1.1.0.zip** from Releases. Keep it zipped. In Blender Preferences, use **Add-ons → Install** in 3.6 or **Install from Disk** in 4.2 and later. Enable **Reflow Line**.
+Download **Reflow-Line-1.1.1.zip** from Releases. Keep it zipped. In Blender Preferences, use **Add-ons → Install** in 3.6 or **Install from Disk** in 4.2 and later. Enable **Reflow Line**.
 
 Building from a checkout? Run `python build.py` and install the ZIP in `dist/`. GitHub's automatic source archive contains the whole project and needs this build step.
 
@@ -21,6 +21,8 @@ Tested on Windows with Blender 3.6.9, 4.2.1, 4.5.17, 5.2.5 and 5.3.0.
 3. Click the **bottom-left dot** in the anchor grid. Hover over the inside left corner of the front shelf edge. The translucent box shows where the first book will sit.
 4. Click the vertex for A. Draw right along the front edge and click the opposite inside corner for B. Each book now rests on the shelf with its spine flush, even though their depths differ.
 5. Drag A to move the row or B to resize it. Press **Enter** to apply.
+
+![Click Side offset in the N panel](docs/offsets.png)
 
 To inset the spines, press **N** before A, type `5cm` in Side offset and confirm. Tab moves to Normal offset. Both fields also appear after the spacing fields once the row exists. Positive offsets follow the positive side and normal directions. Enter zero to clear an offset.
 
@@ -52,7 +54,7 @@ Columns select the negative side, center or positive side. Rows select top, cent
 | Space + click | Pick a cross-section dot directly |
 | G | Cycle side center, negative, positive or keep original lateral position |
 | T / R | Cycle center, bottom and top contact / reverse order |
-| N | Set offsets, outer length, gap or pitch. Tab cycles fields. Distances accept BU, mm, cm and m |
+| N | Set offsets, outer length, gap or pitch. Click a row or use Tab / Shift+Tab to change fields. Distances accept BU, mm, cm and m |
 | H | Show contextual shortcuts |
 | Ctrl Z / Backspace | Undo a layout edit / go back one stage |
 | Esc | Cancel the active input or drag first, then the layout |

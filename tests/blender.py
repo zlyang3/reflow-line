@@ -15,7 +15,7 @@ def run():
     rv = sp.region_3d
     for path, module in [
         (os.environ.get("FULL_ZIP"), "reflow"),
-        (root / "dist/Reflow-Line-1.1.0.zip", "reflow_line"),
+        (root / "dist/Reflow-Line-1.1.1.zip", "reflow_line"),
     ]:
         if path:
             assert bpy.ops.preferences.addon_install(
@@ -101,6 +101,24 @@ def run():
     yield
     assert abs(t.value - 0.3) < 1e-5 and not t.pitch
     snap(29)
+    send("N")
+    yield
+    x, _, scale, rows = t.input_layout()
+    assert list(rows) == ["Length", "Gap", "Pitch", "Side offset", "Normal offset"]
+    w.event_simulate(
+        type="LEFTMOUSE",
+        value="PRESS",
+        x=r.x + round(x + 50 * scale),
+        y=r.y + round(rows["Side offset"]),
+    )
+    yield
+    assert t.field == "Side offset"
+    snap(32)
+    send("TAB")
+    yield
+    assert t.field == "Normal offset"
+    send("ESC")
+    yield
     send("D")
     yield
     assert t.keep_depth and all(o.location.z == v.z for o, v in original.items())

@@ -8,7 +8,7 @@
 
 ## 安装与体验
 
-从 Releases 下载 Reflow-Line-1.1.0.zip，保持压缩状态。在 Blender 偏好设置中从磁盘安装并启用 Reflow Line。若下载的是仓库源码，先运行 `python build.py`，再安装 dist 中的 ZIP。
+从 Releases 下载 Reflow-Line-1.1.1.zip，保持压缩状态。在 Blender 偏好设置中从磁盘安装并启用 Reflow Line。若下载的是仓库源码，先运行 `python build.py`，再安装 dist 中的 ZIP。
 
 打开[书架练习](../examples/Shelf.blend)，在物体模式按 F3 搜索 Reflow Line。
 
@@ -23,7 +23,9 @@
 
 九宫格从下到上对应底部、中心、顶部。从左到右对应侧向负端、中心、正端。侧向由工作面法线叉乘 AB 方向决定。在 XY 上沿 +X 画线时，左列对应较小的 Y。反向画线时左右交换。落 B 前按 +X 预览，YZ 面使用 +Y，实际方向改变后首件和占位也可能变化。
 
-想让书脊向内缩 5 cm，可在落 A 前按 N，在 Side offset 输入 5cm。Tab 切换到 Normal offset 控制抬升。画线后这两个字段排在尺寸字段之后。正负值控制方向，输入 0 清除。G 可以独立保留原侧向位置，D 可以独立保留原法向位置，相应偏移暂时停用。
+![按 N 后直接点击 Side offset](offsets.png)
+
+想让书脊向内缩 5 cm，可在落 A 前按 N，在 Side offset 输入 5cm。Tab 切换到 Normal offset 控制抬升。画线后这两个字段排在尺寸字段之后。点击任意一行即可输入，也可用 Tab 或 Shift+Tab 切换。正负值控制方向，输入 0 清除。G 可以独立保留原侧向位置，D 可以独立保留原法向位置，相应偏移暂时停用。
 
 S 吸附其他可见网格的顶点、边中点和边。A 可以确定工作面深度，后续吸附受锁面、锁轴和防重叠影响。可见物体的背面边也可能被选中。相交表面没有实际顶点时，不会自动生成交点。
 
