@@ -4,6 +4,8 @@
 
 Draw a line in Blender and spread selected meshes along it. Drag either endpoint, switch between equal gaps and equal center spacing, or type an exact distance. Objects keep their rotation and scale.
 
+[Download Reflow Line for free](https://github.com/zlyang3/reflow-line/releases/download/v1.1.1/Reflow-Line-1.1.1.zip) · [Compare editions](#compare-editions) · [Get Reflow on Gumroad](https://zhulun.gumroad.com/l/reflow-blender)
+
 ![Align book spines to a shelf edge using the lower-left anchor](docs/anchors.gif)
 
 ## Install
@@ -70,7 +72,22 @@ Press **D** before drawing or while editing. XY keeps each original Z, XZ keeps 
 
 Select at least two independent editable meshes with unlocked locations, no parents and no constraints. Spacing uses evaluated mesh extents projected along the row. Fit prevents overlap between adjacent projected spans. It does not check collisions against the rest of the scene. Contact is relative to the selected plane normal projected perpendicular to the row. For predictable grounding, choose a normal that is not parallel to the row.
 
-Reflow Line works offline and can be installed alongside **Reflow**. Line handles a single row of existing objects. The full edition adds grids, linked copies, face and edge direction matching, layout axes and orientation controls.
+## Compare editions
+
+Both editions can be installed together. Reflow Line works offline and covers a single row of existing meshes. Choose Reflow to build a grid from one key, fit switches to a tilted panel or adjust the orientation of an entire layout.
+
+| Feature | Reflow Line (free) | Reflow (full) |
+|---|---|---|
+| Single rows, equal gaps and equal center spacing | Yes | Yes |
+| Contact points, geometry snapping and precise offsets | Yes | Yes |
+| Rectangular and skewed grids | — | Yes |
+| Linked copies from one mesh | — | Yes |
+| Match edge and face directions and control object rotation | — | Yes |
+| Practice scenes | Bookshelf | Six start and result pairs |
+
+![Dragging a corner to square a grid in the full edition](docs/05-Handles.png)
+
+[Get Reflow on Gumroad](https://zhulun.gumroad.com/l/reflow-blender) · [Grid example](https://github.com/zlyang3/reflow-line/blob/main/docs/03-Grid.png) · [Tilted panel](https://github.com/zlyang3/reflow-line/blob/main/docs/04-Surface.png)
 
 ## Development
 
